@@ -132,7 +132,7 @@ class Threads:
             time.sleep(5)
         raise TimeoutError("스레드 컨테이너 준비 시간 초과")
 
-    def publish(self, text: str, image_urls: list[str] | None = None) -> str:
+    def _create(self, text: str, image_urls: list[str] | None) -> str:
         if image_urls:
             children = [self._post(f"{self.user_id}/threads", media_type="IMAGE",
                                    image_url=u, is_carousel_item="true")["id"] for u in image_urls[:20]]
@@ -143,4 +143,20 @@ class Threads:
         else:
             c = self._post(f"{self.user_id}/threads", media_type="TEXT", text=text)
         self._wait_ready(c["id"])
-        return self._post(f"{self.user_id}/threads_publish", creation_id=c["id"])["id"]
+        return c["id"]
+
+    def publish(self, text: str, image_urls: list[str] | None = None) -> str:
+        # 스레드 API는 컨테이너가 FINISHED여도 바로 게시하면 'Media Not Found'(code 24)가
+        # 가끔 나는 문제가 있어서, 잠시 기다렸다가 여러 번 재시도하고
+        # 그래도 안 되면 컨테이너를 새로 만들어 한 번 더 시도한다.
+        last_err = None
+        for round_no in range(2):
+            cid = self._create(text, image_urls)
+            for wait in (5, 10, 20, 30):
+                time.sleep(wait)
+                try:
+                    return self._post(f"{self.user_id}/threads_publish", creation_id=cid)["id"]
+                except RuntimeError as e:
+                    last_err = e
+                    print(f"스레드 게시 재시도 (컨테이너 {round_no + 1}회차, {wait}초 대기 후 실패): {e}")
+        raise last_err
