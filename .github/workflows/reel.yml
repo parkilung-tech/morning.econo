@@ -4,16 +4,23 @@ name: daily-reel
 on:
   schedule:
     - cron: "23 3 * * *"   # 매일 한국시간 낮 12:23 (UTC 03:23)
+    - cron: "53 3,4,5 * * *"  # 예비: 한국시간 12:53, 13:53, 14:53 (예약 지연 대비, 이미 올렸으면 건너뜀)
   workflow_dispatch:        # Actions 탭에서 수동 실행 버튼
 
 permissions:
   contents: write
+
+concurrency:
+  group: daily-reel
+  cancel-in-progress: false
 
 jobs:
   reel:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main   # 늦게 시작·대기한 실행도 최신 게시 기록을 보고 중복 게시를 막음
 
       - uses: actions/setup-python@v5
         with:
@@ -49,6 +56,8 @@ jobs:
       - name: 게시 기록 저장
         if: always()
         run: |
+          git config user.name "news-bot"
+          git config user.email "news-bot@users.noreply.github.com"
           git add output
           git commit -m "reel published $(TZ=Asia/Seoul date +%F)" || echo "변경 없음"
           git pull --rebase -q && git push

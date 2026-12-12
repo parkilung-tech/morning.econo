@@ -4,16 +4,26 @@ on:
   schedule:
     - cron: "52 21 * * 0-4,6"   # 한국시간 월~금·일 오전 6:52 (UTC 전날 21:52)
     - cron: "23 0 * * 6"        # 한국시간 토요일 오전 9:23 '이번 주 총정리' (UTC 00:23)
+    # 예비 실행: GitHub 예약 실행이 몇 시간씩 밀리거나 빠지는 일이 있어서 (2026-12) 여러 번 걸어둠.
+    # 이미 게시된 날은 build·publish가 알아서 건너뛰므로 중복 게시 없음.
+    - cron: "52 22,23 * * 0-4,6"  # 한국시간 월~금·일 오전 7:52, 8:52
+    - cron: "52 0,1,2 * * *"      # 한국시간 매일 오전 9:52, 10:52, 11:52 (토요일은 총정리 예비)
   workflow_dispatch:         # Actions 탭에서 수동 실행 버튼
 
 permissions:
   contents: write
+
+concurrency:
+  group: daily-post
+  cancel-in-progress: false
 
 jobs:
   post:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main   # 늦게 시작·대기한 실행도 최신 게시 기록을 보고 중복 게시를 막음
 
       - uses: actions/setup-python@v5
         with:
@@ -35,7 +45,7 @@ jobs:
           git config user.email "news-bot@users.noreply.github.com"
           git add output data
           git commit -m "cards $(TZ=Asia/Seoul date +%F)" || echo "변경 없음"
-          git push
+          git pull --rebase -q && git push
 
       - name: 인스타그램 게시
         env:
@@ -54,7 +64,10 @@ jobs:
       # 릴스는 점심 시간에 reel.yml에서 따로 올림
 
       - name: 게시 기록 저장
+        if: always()
         run: |
+          git config user.name "news-bot"
+          git config user.email "news-bot@users.noreply.github.com"
           git add output
           git commit -m "published $(TZ=Asia/Seoul date +%F)" || echo "변경 없음"
-          git push
+          git pull --rebase -q && git push
