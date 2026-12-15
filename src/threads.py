@@ -36,9 +36,10 @@ PROMPT = """아래는 오늘 인스타 카드뉴스에 올린 경제 뉴스 {n}�
 뉴스:
 {items}
 
-아래 JSON만 출력해 (설명·코드블록 없이):
+아래 JSON만 출력해 (설명·코드블록 없이). summaries 배열에는 뉴스 순서대로 정확히 {n}개를 넣어:
 {{"summaries": ["...", "..."], "check": "..."}}
 """
+AI_TRIES = 3  # AI 요약이 형식에 안 맞으면 다시 요청하는 횟수
 OFFDAY = "- 오늘은 쉬는 날이라 '출근', '출근길', '퇴근길' 같은 말은 쓰지 마.\n"
 
 
@@ -50,11 +51,29 @@ def _header(cfg: dict, post: dict) -> str:
     return f"☕ {now.month}월 {now.day}일 {brand_name(cfg)}"
 
 
+def _parse(text: str) -> dict:
+    """AI 응답에서 JSON 객체만 꺼낸다. 코드블록·앞뒤 설명이 붙어도 처리."""
+    import json_repair
+
+    start, end = text.find("{"), text.rfind("}")
+    if start == -1:
+        raise ValueError(f"응답에 JSON이 없음: {text[:120]!r}")
+    data = json_repair.loads(text[start:end + 1] if end > start else text[start:])
+    if isinstance(data, list):  # [{...}] 처럼 감싸서 준 경우
+        data = next((d for d in data if isinstance(d, dict)), None)
+    if not isinstance(data, dict):
+        raise ValueError(f"JSON 형식이 아님: {text[:120]!r}")
+    return data
+
+
 def _ai_parts(cfg: dict, post: dict) -> tuple[list[str], str] | None:
-    """Claude로 뉴스별 한 줄 요약 + '이번 주 체크' 작성. 실패하면 None."""
+    """Claude로 뉴스별 한 줄 요약 + '이번 주 체크' 작성.
+
+    형식이 틀리면 최대 AI_TRIES번 다시 요청하고, 그래도 일부만 맞으면
+    빠진 뉴스만 카드 문장으로 채운다. 아예 실패하면 None.
+    """
     try:
         import anthropic
-        import json_repair
         from .dayoff import is_day_off
 
         items = post["items"]
@@ -62,18 +81,41 @@ def _ai_parts(cfg: dict, post: dict) -> tuple[list[str], str] | None:
             f"{i+1}. [{it['tag']}] {it['headline']}: {' / '.join(it['points'])}" for i, it in enumerate(items)
         )
         prompt = PROMPT.format(n=len(items), items=listing, offday=OFFDAY if is_day_off(cfg=cfg) else "")
-        msg = anthropic.Anthropic().messages.create(
-            model=cfg["model"], max_tokens=2000, messages=[{"role": "user", "content": prompt}],
-        )
-        text = "".join(b.text for b in msg.content if b.type == "text")
-        data = json_repair.loads(text[text.find("{"):])
-        sums = [str(s).strip() for s in data.get("summaries", [])]
-        if len(sums) != len(items) or not all(sums):
-            raise ValueError(f"요약 개수가 안 맞음: {len(sums)}")
-        return sums, str(data.get("check") or "").strip()
-    except Exception as err:  # noqa: BLE001  (실패해도 기본 요약으로 게시)
-        print(f"::warning::스레드 요약 AI 작성 실패, 기본 요약 사용: {err}")
+        client = anthropic.Anthropic()
+    except Exception as err:  # noqa: BLE001
+        print(f"::warning::스레드 요약 AI 준비 실패, 기본 요약 사용: {err}")
         return None
+
+    best: tuple[list[str], str] | None = None
+    last_err: Exception | None = None
+    for attempt in range(1, AI_TRIES + 1):
+        try:
+            msg = client.messages.create(
+                model=cfg["model"], max_tokens=2000, messages=[{"role": "user", "content": prompt}],
+            )
+            text = "".join(b.text for b in msg.content if b.type == "text")
+            data = _parse(text)
+            raw = data.get("summaries") or []
+            if isinstance(raw, str):
+                raw = [raw]
+            sums = [str(s).strip() for s in raw if str(s).strip()]
+            check = str(data.get("check") or "").strip()
+            if len(sums) == len(items):
+                return sums, check
+            last_err = ValueError(f"요약 개수가 안 맞음: {len(sums)}/{len(items)}")
+            if sums and (best is None or len(sums) > len(best[0])):
+                best = (sums, check)
+        except Exception as err:  # noqa: BLE001
+            last_err = err
+        print(f"스레드 요약 AI {attempt}회차 실패: {last_err}")
+
+    if best:  # 일부라도 받았으면 빠진 뉴스만 카드 문장으로 채움
+        sums, check = best
+        sums = (sums + [it["points"][0] for it in items[len(sums):]])[:len(items)]
+        print(f"::warning::스레드 요약 일부만 AI로 작성({len(best[0])}/{len(items)}), 나머지는 카드 문장 사용")
+        return sums, check
+    print(f"::warning::스레드 요약 AI 작성 실패, 기본 요약 사용: {last_err}")
+    return None
 
 
 def compose(cfg: dict, post: dict) -> str:
