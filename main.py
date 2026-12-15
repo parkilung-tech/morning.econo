@@ -358,6 +358,9 @@ def threads(dry_run: bool = False):
         print("::warning::오늘 카드뉴스가 없음, 스레드 건너뜀")
         return
     post = json.loads(path.read_text(encoding="utf-8"))
+    if not post.get("published_id") and not dry_run:
+        print("::warning::오늘 카드뉴스가 인스타에 게시되지 않음, 스레드 건너뜀")
+        return
     if post.get("threads_id") and not dry_run:
         print("스레드 이미 게시됨, 건너뜀")
         return
@@ -386,7 +389,34 @@ def sample():
     print(f"샘플 카드 {len(paths)}장 → output/sample")
 
 
+# 게시 시간대 (한국시간, 시작~끝). 예약 실행이 몇 시간씩 밀려 다음 날 새벽·아침에 시작되면
+# 그 시각 날짜로 '오늘' 폴더가 잡혀서 저녁 릴스가 아침에 올라가는 등 날짜가 꼬였음 (2026-12).
+# 시간대 밖에서 시작된 실행은 아무것도 안 하고 끝냄. 수동으로 꼭 돌려야 하면 FORCE_RUN=1.
+RUN_WINDOWS = {
+    "build": "morning", "publish": "morning",
+    "reel-build": "reel", "reel-publish": "reel",
+    "evening-build": "evening", "evening-publish": "evening",
+}
+DEFAULT_WINDOWS = {"morning": ["06:00", "13:00"], "reel": ["11:00", "16:30"], "evening": ["17:30", "21:00"]}
+
+
+def in_run_window(cmd: str) -> bool:
+    slot = RUN_WINDOWS.get(cmd)
+    if not slot or os.environ.get("FORCE_RUN") == "1":
+        return True
+    start, end = (CFG.get("run_windows") or {}).get(slot, DEFAULT_WINDOWS[slot])
+    now = datetime.now(KST).strftime("%H:%M")
+    if start <= now < end:
+        return True
+    print(f"::warning::지금 {now}(한국시간)은 {cmd} 게시 시간대({start}~{end})가 아님 → 건너뜀 "
+          "(예약 실행이 늦게 시작된 것으로 보임. 수동 실행은 FORCE_RUN=1)")
+    return False
+
+
 if __name__ == "__main__":
+    _cmd = sys.argv[1] if len(sys.argv) > 1 else "build"
+    if not in_run_window(_cmd):
+        sys.exit(0)
     {"build": build, "publish": publish, "reel-build": reel_build,
      "reel-publish": reel_publish, "evening-build": evening_build,
      "evening-publish": evening_publish, "threads": threads,

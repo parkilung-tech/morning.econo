@@ -23,6 +23,7 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          FORCE_RUN: "1"   # 테스트는 시간대 상관없이 실행
         run: |
           echo "PIXABAY 키 등록됨: $([ -n "$PIXABAY_API_KEY" ] && echo 예 || echo 아니오)"
           python main.py evening-build

@@ -22,6 +22,7 @@ jobs:
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           FORCE_REPUBLISH: "1"
+          FORCE_RUN: "1"   # 수정본 다시 올리기는 시간대 상관없이
         run: python main.py publish
       - name: 게시 기록 저장
         if: always()
